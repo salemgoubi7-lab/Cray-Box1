@@ -1,11 +1,162 @@
-<div align="center">
+<p align="center">
+	<a href="https://jblaha.art/sketchbook/latest"><img src="./src/img/thumbnail.png"></a>
+	<br>
+	<a href="https://jblaha.art/sketchbook/latest">Live demo</a>
+	<br>
+</p>
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+# CRAY BOX — Southeast BOX district
 
-  <h1>Built with AI Studio</h2>
+CRAY BOX is an Arabic-first, mobile-first open-world playground built on the Sketchbook engine
+(three.js + cannon.js) and wrapped in a React/Vite launcher. The first map, **Southeast BOX**, is a
+low-poly Californian suburban neighbourhood generated from a deterministic GLB prefab pipeline.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Build chain
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Vite dev server (sandbox runtime uses `npx vite --port 12000 --host 0.0.0.0`) |
+| `npm run build:engine` | esbuild bundles `src/ts/**` → `public/build/sketchbook.min.js` |
+| `npm run build:prefabs` | Regenerates prefab GLBs + `public/maps/southeast_layout.json` |
+| `npm run validate:prefabs` / `npm run validate:layout` | Validates layout refs, collider overlaps, garage opening, bridge tiling/clearance, cul-de-sac houses, GLB normals |
+| `npm run build` | `build:engine` + `build:prefabs` + Vite production build |
+| `npx tsc --noEmit` | Type check (must stay at 0 errors) |
 
-</div>
+`src/CrayBoxLauncher.ts` injects `build/sketchbook.min.js` at runtime, so **edits under `src/ts/**`
+have no effect until `npm run build:engine` runs**. `public/build/` is gitignored; the layout JSON and
+GLB prefabs under `public/maps` and `public/assets` are fetched live and need no engine rebuild.
+
+## Prefab pipeline
+
+`scripts/prefabs/geomkit.mjs` (geometry kit: houses, hip roofs, garage shells, props) and
+`scripts/prefabs/glb.mjs` (GLB writer, normalises every vertex normal) feed
+`scripts/build-prefabs.mjs`, which writes the GLBs plus `prefabs_manifest.json`.
+`scripts/build-layout.mjs` then places 287 deterministic instances (15 houses including the 6-house
+cul-de-sac at z = -260, 1 garage, 241 props, 30 road segments including the 6 x 30 m overpass modules
+crossing the avenue at z = -210) into `public/maps/southeast_layout.json`, consumed at runtime by
+`src/ts/world/prefabs/PrefabManager.ts` and streamed through `ChunkManager`.
+
+## District terrain, lighting and grounding
+
+* One unified grass terrain (`SoutheastBoxMap.createGrassTexture` + `paintGrassTint`) replaces the old
+  grey grid slab; the vertex tint is hashed on the 250 m ChunkManager cells so chunk borders never show
+  a seam. Roads sit 2 cm above it, sidewalks 18 cm.
+* `src/ts/world/GrassField.ts` adds deterministic grass blades in a single `InstancedMesh` (one draw
+  call, distance-culled to 62 m around the player, no `Math.random`).
+* `src/ts/characters/ContactShadow.ts` parks a soft blob on whatever surface is under the feet.
+* `Character.stepProbe()` + `stepOffsetY` climb sidewalk curbs (0.18 m) and porch steps (0.19-0.21 m)
+  without the old "legs sinking into the pavement" desync.
+* Lighting: directional 0.95, hemisphere 0.16-0.34, ACES exposure 0.95, CSM shadow bias -0.001 /
+  normal bias 0.12.
+
+## Garage interaction
+
+The garage prefab declares a `doorCollider` node and an entrance offset. `PrefabManager.spawnGarage()`
+builds a static cannon body for the door and a `GarageController`
+(`src/ts/world/prefabs/GarageController.ts`) that animates the door mesh, moves the collider with it
+and toggles its collision filters. `src/GarageUI.ts` shows the nearest garage within 4.5 m and the
+Arabic action button (`فتح الجراج` / `إغلاق الجراج`).
+
+Verified end to end in Southeast BOX: while closed the door body blocks the doorway
+(`collisionFilterMask = -1`, `collisionResponse = true`); when open the collider rides up with the
+panel (`y 1.30 → 5.86`) and is made non-colliding (`mask = 0`, `response = false`); closing restores
+it.
+
+## Status
+
+Southeast BOX is under active development: the district, the prefab pipeline, a type-clean build and
+the garage interaction are in place; further prop detail, street furniture and map polish are ongoing.
+
+---
+
+# Final update (20. Feb 2023)
+
+As I have no more interest in developing this project, it comes to a conclusion. In order to remain honest about the true state of the project, I am archiving this repository.
+
+- If you wish to modify Sketchbook feel free to fork it.
+- To see if someone is currently maintaining a fork, check out the [Network Graph](https://github.com/swift502/Sketchbook/network).
+
+# 📒 Sketchbook
+
+Simple web based game engine built on [three.js](https://github.com/mrdoob/three.js) and [cannon.js](https://github.com/schteppe/cannon.js) focused on third-person character controls and related gameplay mechanics.
+
+Mostly a playground for exploring how conventional third person gameplay mechanics found in modern games work and recreating them in a general way.
+
+## Features
+
+* World
+	* Three.js scene
+	* Cannon.js physics
+	* Variable timescale
+	* Frame skipping
+	* FXAA anti-aliasing
+* Characters
+	* Third-person camera
+	* Raycast character controller with capsule collisions
+	* General state system
+	* Character AI
+* Vehicles
+	* Cars
+	* Airplanes
+	* Helicopters
+
+All planned features can be found in the [GitHub Projects](https://github.com/swift502/Sketchbook/projects).
+
+## Usage
+
+You can define your own scenes in Blender, and then read them with Sketchbook. Sketchbook needs to run on a local server such as [http-server](https://www.npmjs.com/package/http-server) or [webpack-dev-server](https://github.com/webpack/webpack-dev-server) to be able to load external assets.
+
+<!-- #### Script tag -->
+
+1. Import:
+
+```html
+<script src="sketchbook.min.js"></script>
+```
+
+2. Load a glb scene defined in Blender:
+
+```javascript
+const world = new Sketchbook.World('scene.glb');
+```
+
+<!--
+
+#### NPM
+
+1. Install:
+
+```
+npm i sketchbook
+```
+
+2. Import:
+
+```javascript
+import { World } from 'sketchbook';
+```
+
+3. Load a glb scene defined in Blender:
+
+```javascript
+const world = new World('scene.glb');
+```
+
+-->
+
+## Contributing
+
+1. Get the LTS version of [Node.js](https://nodejs.org/en/) 16
+2. [Fork this repository](https://help.github.com/en/github/getting-started-with-github/fork-a-repo)
+3. Run `npm install`
+4. Run `npm run dev`
+5. Make changes and test them out at http://localhost:8080
+6. Commit and [make a pull request](https://help.github.com/en/github/collaborating-with-issues-and-pull-requests/creating-a-pull-request-from-a-fork)!
+
+## Credits
+
+Big thank you to each of the following github users for contributing to Sketchbook:
+
+- [aleqsunder](https://github.com/aleqsunder)
+- [barhatsor](https://github.com/barhatsor)
+- [danshuri](https://github.com/danshuri)

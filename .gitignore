@@ -1,0 +1,27 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.cache/
+
+# agent memory
+.openhands/
+
+# QA artefacts (screenshots are large; reports stay in git)
+tools/qa-output/screens/
+
+# temp / local artefacts
+.netlify/
+tools/qa-output/reports/
+tools/shot_tmp_*.mjs
+tools/ref/
+*.tmp
+
+# Cloudflare Pages: use npm (bun.lock removed on purpose)
+package-lock.json
+bun.lock
+bun.lockb
