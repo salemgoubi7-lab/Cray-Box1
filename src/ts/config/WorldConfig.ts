@@ -65,15 +65,15 @@ export const WorldConfig = {
 	SUN_SHADOW_MAP_DESKTOP: 1024,
 	SUN_SHADOW_MAP_MOBILE: 512,
 
-	/** Daytime atmospheric fog locked to sky horizon haze. */
-	FOG_COLOR: 0xd4eaf8,
-	FOG_DENSITY: 0.00024,
+	/** Golden Hour sunset atmospheric fog locked to warm horizon haze. */
+	FOG_COLOR: 0xeaa068,
+	FOG_DENSITY: 0.00022,
 
-	/** Sky & sun colour palette (sRGB hex). */
-	SKY_TOP_COLOR: 0x3b82d6,
-	SKY_MID_COLOR: 0x7cb8ee,
-	SKY_HORIZON_COLOR: 0xd4eaf8,
-	SUN_COLOR: 0xfff3d6,
+	/** Golden Hour sunset sky & sun colour palette (sRGB hex). */
+	SKY_TOP_COLOR: 0x263868,
+	SKY_MID_COLOR: 0x8f6288,
+	SKY_HORIZON_COLOR: 0xf2a15c,
+	SUN_COLOR: 0xffb347,
 
 	/** Ocean depth colour palette (sRGB hex). */
 	WATER_SHALLOW_COLOR: 0x2ecad3,

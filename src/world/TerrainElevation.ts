@@ -178,11 +178,18 @@ export function createHeightmapSamplerFromLuminance(
 			const r = Math.sqrt(r2);
 			const profile = Math.pow(1.0 - smoothstep(0.0, 1.0, r), 0.72);
 			const ridgeTarget = lerp(rawY, TERRAIN_MAX_ELEVATION, profile);
-			// Subtle organic ridge crags so flatShading creates sharp Low-Poly facets
-			const crag = (noise2(worldX * 0.018, worldZ * 0.018) - 0.5) * 4.5 * (1.0 - r);
+			// Multi-octave ridged crags & crevices for natural rugged mountain silhouette
+			const n1 = Math.abs(noise2(worldX * 0.015, worldZ * 0.015) * 2 - 1);
+			const n2 = Math.abs(noise2(worldX * 0.038 + 13.7, worldZ * 0.038 - 9.2) * 2 - 1);
+			const crag = ((1.0 - n1) * 5.2 + (1.0 - n2) * 2.4 - 3.6) * (1.0 - r * 0.85);
 			if (ridgeTarget + crag > rawY) {
 				rawY = ridgeTarget + crag;
 			}
+		} else if (rawY > 14.0 && rawY < TERRAIN_BASE_HEIGHTMAP_MAX) {
+			// Subtle rugged hillside variation across surrounding slopes while preserving the 45m plateau
+			const hMask = smoothstep(14.0, 26.0, rawY) * (1.0 - smoothstep(38.0, 44.5, rawY));
+			const ridge = 1.0 - Math.abs(noise2(worldX * 0.022 + 4.3, worldZ * 0.022 - 7.1) * 2 - 1);
+			rawY = Math.min(TERRAIN_BASE_HEIGHTMAP_MAX, rawY + (ridge - 0.5) * 2.8 * hMask);
 		}
 
 		// Smoothly lock outer coastline perimeter & Southern Harbor seawall right to sea level (Y = 0.0)
@@ -917,15 +924,16 @@ export function buildSculptedTerrainGeometry(
 	geo.setIndex(new THREE.BufferAttribute(indices, 1));
 	geo.computeVertexNormals();
 
-	// Crisp Low-Poly linear PBR palette (renderer uses sRGBEncoding + ACESFilmicToneMapping)
-	const colWetSand = new THREE.Color(0xa6936c).convertSRGBToLinear();
-	const colSand = new THREE.Color(0xedd08e).convertSRGBToLinear();
-	const colGrass = new THREE.Color(0x5f9142).convertSRGBToLinear();
-	const colLush = new THREE.Color(0x72a84c).convertSRGBToLinear();
-	const colHighland = new THREE.Color(0x788e47).convertSRGBToLinear();
-	const colTerraceBrown = new THREE.Color(0x8c7a62).convertSRGBToLinear();
-	const colRock = new THREE.Color(0x736b63).convertSRGBToLinear();
-	const colPeak = new THREE.Color(0xb2aba0).convertSRGBToLinear();
+	// Rich multi-layered linear PBR palette (renderer uses sRGBEncoding + ACESFilmicToneMapping)
+	const colWetSand = new THREE.Color(0x9b845e).convertSRGBToLinear();
+	const colSand = new THREE.Color(0xe6c482).convertSRGBToLinear();
+	const colGrass = new THREE.Color(0x527d3b).convertSRGBToLinear();
+	const colLush = new THREE.Color(0x699646).convertSRGBToLinear();
+	const colDryGrass = new THREE.Color(0x8c8749).convertSRGBToLinear();
+	const colDirt = new THREE.Color(0x8b6c4c).convertSRGBToLinear();
+	const colSandstone = new THREE.Color(0x99795c).convertSRGBToLinear();
+	const colCliffRock = new THREE.Color(0x5b5550).convertSRGBToLinear();
+	const colSlatePeak = new THREE.Color(0xa69e92).convertSRGBToLinear();
 	const colConcrete = new THREE.Color(0x9c9a94).convertSRGBToLinear();
 	const tmpColor = new THREE.Color();
 
@@ -938,20 +946,22 @@ export function buildSculptedTerrainGeometry(
 		const wz = positions[i * 3 + 2];
 		const ny = normals.getY(i);
 
-		const nMacro = noise2(wx * 0.0045, wz * 0.0045);
-		const nMid = noise2(wx * 0.016, wz * 0.016);
-		const shadeVar = 0.90 + (nMacro * 0.65 + nMid * 0.35) * 0.20;
+		const nMacro = noise2(wx * 0.0042, wz * 0.0042);
+		const nMid = noise2(wx * 0.015, wz * 0.015);
+		const nFine = noise2(wx * 0.042 + 7.1, wz * 0.042 - 3.4);
+		const shadeVar = 0.84 + (nMacro * 0.45 + nMid * 0.35 + nFine * 0.20) * 0.30;
 
 		nearestCoastEdgeFast(wx, wz, coastOut);
 		const d = coastOut.signedDist;
 		const harbor = isHarborWallEdge(coastOut.edgeIndex);
 
-		// Base vibrant Low-Poly grass with subtle meadow stepping
-		tmpColor.copy(colGrass).lerp(colLush, smoothstep(0.35, 0.72, nMacro));
+		// Base lush meadow grass with organic dry-grass patches
+		tmpColor.copy(colGrass).lerp(colLush, smoothstep(0.30, 0.72, nMacro));
+		tmpColor.lerp(colDryGrass, smoothstep(0.55, 0.88, nMid) * smoothstep(10.0, 28.0, wy) * 0.65);
 
-		// Distinct Low-Poly highland olive transition (24m..44m)
-		const highlandBlend = smoothstep(24.0, 44.0, wy);
-		tmpColor.lerp(colHighland, highlandBlend * 0.75);
+		// Subtle dirt paths / dry earth transitions on mid-elevation foothills
+		const dirtBand = smoothstep(0.52, 0.78, nFine) * smoothstep(18.0, 42.0, wy) * (1.0 - smoothstep(52.0, 70.0, wy));
+		tmpColor.lerp(colDirt, dirtBand * 0.52);
 
 		// Coastal golden sand along non-harbor beaches
 		if (!harbor) {
@@ -971,13 +981,16 @@ export function buildSculptedTerrainGeometry(
 			tmpColor.lerp(colWetSand, wetFactor * 0.82);
 		}
 
-		// Terraced gray-brown cliff rock on steep faces & enlarged Y=85 northern mountain
-		const slopeRock = smoothstep(0.90, 0.74, ny);
-		const terraceBand = smoothstep(42.0, 56.0, wy) * (0.55 + 0.45 * Math.sin(wy * 0.45) * 0.5);
-		const highRock = smoothstep(50.0, 68.0, wy);
-		tmpColor.lerp(colTerraceBrown, Math.max(slopeRock * 0.75, terraceBand * 0.65));
-		tmpColor.lerp(colRock, Math.max(slopeRock * 0.85, highRock * 0.82));
-		tmpColor.lerp(colPeak, smoothstep(68.0, 84.0, wy) * (0.45 + slopeRock * 0.40));
+		// Stratified sandstone & rugged dark cliff stone on steep slopes and CRAYWOOD mountain
+		const slopeSteep = smoothstep(0.93, 0.72, ny);
+		const strata = 0.5 + 0.5 * Math.sin(wy * 0.42 + nMacro * 3.8 + nMid * 1.4);
+		const midCliff = smoothstep(0.95, 0.80, ny) * smoothstep(22.0, 48.0, wy);
+		const highMountain = smoothstep(46.0, 70.0, wy);
+
+		tmpColor.lerp(colDirt, midCliff * 0.45);
+		tmpColor.lerp(colSandstone, Math.max(slopeSteep * (0.45 + strata * 0.45), highMountain * strata * 0.48));
+		tmpColor.lerp(colCliffRock, Math.max(slopeSteep * 0.82, highMountain * (1.0 - strata * 0.35) * 0.75));
+		tmpColor.lerp(colSlatePeak, smoothstep(66.0, 84.0, wy) * (0.42 + slopeSteep * 0.42));
 
 		colors[i * 3] = Math.min(1, Math.max(0, tmpColor.r * shadeVar));
 		colors[i * 3 + 1] = Math.min(1, Math.max(0, tmpColor.g * shadeVar));

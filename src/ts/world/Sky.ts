@@ -28,13 +28,13 @@ export class Sky extends THREE.Object3D implements IUpdatable
 		this.refreshHemiIntensity();
 	}
 
-	private _phi: number = 38;
-	private _theta: number = 132;
+	private _phi: number = 14;
+	private _theta: number = 142;
 
 	private hemiLight: THREE.HemisphereLight;
 	private ambientLight: THREE.AmbientLight;
-	private maxHemiIntensity: number = 0.58;
-	private minHemiIntensity: number = 0.58;
+	private maxHemiIntensity: number = 0.68;
+	private minHemiIntensity: number = 0.52;
 
 	private skyMesh: THREE.Mesh;
 	private skyMaterial: THREE.ShaderMaterial;
@@ -47,7 +47,7 @@ export class Sky extends THREE.Object3D implements IUpdatable
 
 		this.world = world;
 
-		// Sky material: crisp sunlit blue zenith (#5D9EE0) -> soft horizon haze (#DCE8F0)
+		// Sky material: Golden Hour indigo zenith -> dusk mauve mid -> warm amber horizon
 		this.skyMaterial = new THREE.ShaderMaterial({
 			uniforms: THREE.UniformsUtils.clone(GradientSkyShader.uniforms),
 			fragmentShader: GradientSkyShader.fragmentShader,
@@ -73,16 +73,16 @@ export class Sky extends THREE.Object3D implements IUpdatable
 		);
 		this.attach(this.skyMesh);
 
-		// Ambient bounce: crisp coastal blue sky over warm sunlit olive/sand ground
-		this.hemiLight = new THREE.HemisphereLight( 0x9ec8f0, 0x929b76, 1.0 );
+		// Ambient bounce: cool blue/purple dusk sky fill over warm golden-brown ground
+		this.hemiLight = new THREE.HemisphereLight( 0x6f82bd, 0x6e4e3a, 0.68 );
 		this.refreshHemiIntensity();
-		this.hemiLight.color.setHex( 0x9ec8f0 ).convertSRGBToLinear();
-		this.hemiLight.groundColor.setHex( 0x929b76 ).convertSRGBToLinear();
+		this.hemiLight.color.setHex( 0x6f82bd ).convertSRGBToLinear();
+		this.hemiLight.groundColor.setHex( 0x6e4e3a ).convertSRGBToLinear();
 		this.hemiLight.position.set( 0, 60, 0 );
 		this.world.graphicsWorld.add( this.hemiLight );
 
-		// Constant warm fill keeps closed interiors readable and balanced
-		this.ambientLight = new THREE.AmbientLight( 0xffe9cf, 0.42 );
+		// Subtle warm fill keeps shadow sides & vehicle interiors readable without flattening contrast
+		this.ambientLight = new THREE.AmbientLight( 0xffd2ad, 0.28 );
 		this.ambientLight.color.convertSRGBToLinear();
 		this.world.graphicsWorld.add( this.ambientLight );
 
@@ -102,7 +102,7 @@ export class Sky extends THREE.Object3D implements IUpdatable
 		this.csm = new CSM({
 			fov: 80,
 			far: SUN_SHADOW_HALF * 2,
-			lightIntensity: 0.92,
+			lightIntensity: 1.35,
 			cascades: 1,
 			shadowMapSize: isMobile ? WorldConfig.SUN_SHADOW_MAP_MOBILE : WorldConfig.SUN_SHADOW_MAP_DESKTOP,
 			camera: world.camera,
@@ -112,13 +112,13 @@ export class Sky extends THREE.Object3D implements IUpdatable
 		});
 		this.csm.fade = true;
 
-		// Golden afternoon sun with tuned PCF shadow bounds (set once)
+		// Golden Hour low-angle warm orange/gold sun with tight PCF soft shadow frustum around the player
 		for (const light of this.csm.lights)
 		{
-			light.color.setHex(0xfff4e0).convertSRGBToLinear();
-			light.shadow.bias = -0.0005;
+			light.color.setHex(0xffa64d).convertSRGBToLinear();
+			light.shadow.bias = -0.0004;
 			light.shadow.normalBias = 0.03;
-			light.shadow.radius = 2;
+			light.shadow.radius = 2.5;
 			light.shadow.camera.left = -SUN_SHADOW_HALF;
 			light.shadow.camera.right = SUN_SHADOW_HALF;
 			light.shadow.camera.top = SUN_SHADOW_HALF;

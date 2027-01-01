@@ -8,6 +8,45 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass';
 import { FXAAShader  } from 'three/examples/jsm/shaders/FXAAShader';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
+
+// Three.js 0.113.0 does not apply renderer toneMapping/outputEncoding to offscreen EffectComposer targets.
+// This single lightweight final pass applies ACESFilmicToneMapping + exposure + sRGB encoding accurately.
+const ACESOutputShader = {
+	uniforms: {
+		tDiffuse: { value: null },
+		exposure: { value: 1.1 },
+	},
+	vertexShader: `
+		varying vec2 vUv;
+		void main() {
+			vUv = uv;
+			gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+		}
+	`,
+	fragmentShader: `
+		uniform sampler2D tDiffuse;
+		uniform float exposure;
+		varying vec2 vUv;
+
+		vec3 acesFilm(vec3 x) {
+			float a = 2.51;
+			float b = 0.03;
+			float c = 2.43;
+			float d = 0.59;
+			float e = 0.14;
+			return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+		}
+
+		void main() {
+			vec4 texel = texture2D(tDiffuse, vUv);
+			vec3 color = acesFilm(max(texel.rgb * exposure, vec3(0.0)));
+			// Exact linear-to-sRGB approximation (fast on mobile GPUs)
+			color = pow(color, vec3(1.0 / 2.2));
+			gl_FragColor = vec4(color, texel.a);
+		}
+	`,
+};
 
 import { Detector } from '../../lib/utils/Detector';
 import { Stats } from '../../lib/utils/Stats';
@@ -75,6 +114,8 @@ export class World
 
 	private lastScenarioID: string;
 	private fxaaPass: any;
+	private bloomPass: any;
+	private outputPass: any;
 	private southeastBoxMap: SoutheastBoxMap | null = null;
 	private rafId: number | null = null;
 	private isDisposed: boolean = false;
@@ -103,7 +144,7 @@ export class World
 		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
 		this.renderer.setSize(window.innerWidth, window.innerHeight);
 		this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-		this.renderer.toneMappingExposure = 0.95;
+		this.renderer.toneMappingExposure = 1.1;
 		// Authored palette is sRGB; encode on output so vertex colours land on their hex values.
 		this.renderer.outputEncoding = THREE.sRGBEncoding;
 		this.renderer.shadowMap.enabled = true;
@@ -122,10 +163,20 @@ export class World
 			scope.camera.aspect = width / height;
 			scope.camera.updateProjectionMatrix();
 			scope.renderer.setSize(width, height);
-			if (scope.composer && scope.fxaaPass)
+			if (scope.composer)
 			{
-				scope.fxaaPass.uniforms['resolution'].value.set(1 / (width * currentPixelRatio), 1 / (height * currentPixelRatio));
 				scope.composer.setSize(width * currentPixelRatio, height * currentPixelRatio);
+				if (scope.bloomPass && typeof scope.bloomPass.setSize === 'function')
+				{
+					scope.bloomPass.setSize(
+						Math.max(1, Math.floor(width * currentPixelRatio * 0.5)),
+						Math.max(1, Math.floor(height * currentPixelRatio * 0.5))
+					);
+				}
+				if (scope.fxaaPass)
+				{
+					scope.fxaaPass.uniforms['resolution'].value.set(1 / (width * currentPixelRatio), 1 / (height * currentPixelRatio));
+				}
 			}
 		};
 		window.addEventListener('resize', this.boundOnWindowResize, false);
@@ -139,9 +190,11 @@ export class World
 			WorldConfig.CAMERA_FAR
 		);
 
-		// EffectComposer & FXAA are created lazily only when FXAA is enabled to save full-res offscreen FBO VRAM on mobile
+		// EffectComposer created lazily for lightweight selective Bloom / optional FXAA
 		this.composer = undefined;
 		this.fxaaPass = undefined;
+		this.bloomPass = undefined;
+		this.outputPass = undefined;
 
 		// Physics
 		this.physicsWorld = new CANNON.World();
@@ -353,10 +406,12 @@ export class World
 		this.stats.end();
 		this.stats.begin();
 
-		// Actual rendering with a FXAA ON/OFF switch (lazy composer lifecycle)
-		if (this.params.FXAA)
+		// Actual rendering with lightweight selective Bloom / optional FXAA (lazy composer lifecycle)
+		if (this.params.Bloom || this.params.FXAA)
 		{
 			if (!this.composer) this.ensureComposer();
+			if (this.bloomPass) this.bloomPass.enabled = Boolean(this.params.Bloom);
+			if (this.fxaaPass) this.fxaaPass.enabled = Boolean(this.params.FXAA);
 			this.composer.render();
 		}
 		else
@@ -696,11 +751,12 @@ export class World
 			Mouse_Sensitivity: 0.3,
 			Time_Scale: 1,
 			Shadows: true,
+			Bloom: true,
 			FXAA: false,
 			Debug_Physics: false,
 			Debug_FPS: false,
-			Sun_Elevation: 50,
-			Sun_Rotation: 145,
+			Sun_Elevation: 14,
+			Sun_Rotation: 142,
 		};
 
 		const gui = new GUI.GUI();
@@ -734,11 +790,19 @@ export class World
 
 		// Input
 		let settingsFolder = gui.addFolder('Settings');
+		settingsFolder.add(this.params, 'Bloom')
+			.onChange((enabled) =>
+			{
+				if (enabled || scope.params.FXAA) scope.ensureComposer();
+				else scope.disposeComposer();
+				if (scope.bloomPass) scope.bloomPass.enabled = Boolean(enabled);
+			});
 		settingsFolder.add(this.params, 'FXAA')
 			.onChange((enabled) =>
 			{
-				if (enabled) scope.ensureComposer();
+				if (enabled || scope.params.Bloom) scope.ensureComposer();
 				else scope.disposeComposer();
+				if (scope.fxaaPass) scope.fxaaPass.enabled = Boolean(enabled);
 			});
 		settingsFolder.add(this.params, 'Shadows')
 			.onChange((enabled) =>
@@ -914,16 +978,38 @@ export class World
 	private ensureComposer(): void
 	{
 		if (this.composer) return;
-		const renderPass = new RenderPass(this.graphicsWorld, this.camera);
-		const fxaaPass = new ShaderPass(FXAAShader);
 		const pixelRatio = Math.min(this.renderer.getPixelRatio(), 1);
-		fxaaPass.material['uniforms'].resolution.value.set(
-			1 / (window.innerWidth * pixelRatio),
-			1 / (window.innerHeight * pixelRatio)
+		const width = Math.max(1, Math.floor(window.innerWidth * pixelRatio));
+		const height = Math.max(1, Math.floor(window.innerHeight * pixelRatio));
+
+		const renderPass = new RenderPass(this.graphicsWorld, this.camera);
+
+		// Half-resolution selective Bloom targeting only high-luminance emissive elements
+		// (sun glare, turbo exhaust flames, headlights & taillights) for 60+ FPS mobile speed.
+		const bloomPass = new UnrealBloomPass(
+			new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+			0.28,
+			0.35,
+			0.92
 		);
+		bloomPass.enabled = Boolean(this.params?.Bloom);
+
+		// Apply ACES Filmic tone mapping (exposure 1.1) + linear-to-sRGB encoding for Three.js 0.113.0 composer output
+		const outputPass = new ShaderPass(ACESOutputShader);
+		outputPass.uniforms['exposure'].value = this.renderer.toneMappingExposure;
+
+		const fxaaPass = new ShaderPass(FXAAShader);
+		fxaaPass.material['uniforms'].resolution.value.set(1 / width, 1 / height);
+		fxaaPass.enabled = Boolean(this.params?.FXAA);
+
 		this.composer = new EffectComposer(this.renderer);
+		this.composer.setSize(width, height);
 		this.composer.addPass(renderPass);
+		this.composer.addPass(bloomPass);
+		this.composer.addPass(outputPass);
 		this.composer.addPass(fxaaPass);
+		this.bloomPass = bloomPass;
+		this.outputPass = outputPass;
 		this.fxaaPass = fxaaPass;
 	}
 
@@ -942,10 +1028,14 @@ export class World
 			if (this.composer.renderTarget1) this.composer.renderTarget1.dispose();
 			if (this.composer.renderTarget2) this.composer.renderTarget2.dispose();
 			if (this.fxaaPass?.material?.dispose) this.fxaaPass.material.dispose();
+			if (this.outputPass?.material?.dispose) this.outputPass.material.dispose();
+			if (this.bloomPass && typeof this.bloomPass.dispose === 'function') this.bloomPass.dispose();
 		} catch {
 			// Safe cleanup
 		}
 		this.composer = undefined;
+		this.bloomPass = undefined;
+		this.outputPass = undefined;
 		this.fxaaPass = undefined;
 	}
 }

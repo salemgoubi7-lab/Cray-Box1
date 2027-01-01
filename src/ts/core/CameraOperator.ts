@@ -8,9 +8,11 @@ import { KeyBinding } from './KeyBinding';
 import { Character } from '../characters/Character';
 import * as _ from 'lodash';
 import { IUpdatable } from '../interfaces/IUpdatable';
+import { WorldConfig } from '../config/WorldConfig';
 
 const _camNewPos = new THREE.Vector3();
 const _camDesired = new THREE.Vector3();
+const _camDampedPos = new THREE.Vector3();
 const _camRayFrom = new CANNON.Vec3();
 const _camRayTo = new CANNON.Vec3();
 const _camRayOptions = { collisionFilterMask: CollisionGroups.Default, skipBackfaces: true };
@@ -52,6 +54,9 @@ export class CameraOperator implements IInputReceiver, IUpdatable
 	private groundY: number = 0;
 	private frame: number = 0;
 	private rayResult: CANNON.RaycastResult = new CANNON.RaycastResult();
+	private hasDampedPos: boolean = false;
+	private currentRoll: number = 0;
+	private currentFov: number = WorldConfig.CAMERA_FOV;
 
 	constructor(world: World, camera: THREE.Camera, sensitivityX: number = 1, sensitivityY: number = sensitivityX * 0.8)
 	{
@@ -106,6 +111,42 @@ export class CameraOperator implements IInputReceiver, IUpdatable
 
 	public update(timeScale: number): void
 	{
+		const dt = Math.min(Math.max(timeScale || 1 / 60, 0.001), 0.05);
+		const receiver: any = this.world.inputManager?.inputReceiver;
+		const isDrivingVehicle = Boolean(receiver && receiver.rayCastVehicle);
+
+		let targetFov = WorldConfig.CAMERA_FOV;
+		let targetRoll = 0;
+
+		if (isDrivingVehicle)
+		{
+			const speedAbs = Math.abs(typeof receiver.speed === 'number' ? receiver.speed : 0);
+			const speedRatio = Math.min(speedAbs / 42, 1);
+			const turboOn = Boolean(receiver.isTurboActive);
+			targetFov = WorldConfig.CAMERA_FOV + speedRatio * 10.0 + (turboOn ? 6.5 : 0);
+
+			const steerInput =
+				(receiver.actions?.left?.isPressed ? 1 : 0) -
+				(receiver.actions?.right?.isPressed ? 1 : 0);
+			// Bank subtly into turns proportional to vehicle speed (max ~2.8 deg)
+			targetRoll = steerInput * speedRatio * 0.049;
+		}
+
+		// Smooth spring-damped FOV transition for strong sense of speed without jitter
+		this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, 1 - Math.exp(-5.5 * dt));
+		if ((this.camera as THREE.PerspectiveCamera).isPerspectiveCamera)
+		{
+			const persp = this.camera as THREE.PerspectiveCamera;
+			if (Math.abs(persp.fov - this.currentFov) > 0.04)
+			{
+				persp.fov = this.currentFov;
+				persp.updateProjectionMatrix();
+			}
+		}
+
+		// Smooth roll transition
+		this.currentRoll = THREE.MathUtils.lerp(this.currentRoll, targetRoll, 1 - Math.exp(-7.0 * dt));
+
 		if (this.followMode === true)
 		{
 			this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, this.target.y, Number.POSITIVE_INFINITY);
@@ -113,6 +154,7 @@ export class CameraOperator implements IInputReceiver, IUpdatable
 			_camNewPos.subVectors(this.camera.position, this.target).normalize().multiplyScalar(this.targetRadius).add(this.target);
 			this.clampAboveGround(_camNewPos);
 			this.camera.position.copy(_camNewPos);
+			this.hasDampedPos = false;
 		}
 		else
 		{
@@ -124,12 +166,36 @@ export class CameraOperator implements IInputReceiver, IUpdatable
 				this.target.z + this.radius * Math.cos(this.theta * Math.PI / 180) * Math.cos(this.phi * Math.PI / 180)
 			);
 
+			if (isDrivingVehicle && this.targetRadius > 0.5)
+			{
+				if (!this.hasDampedPos || _camDampedPos.distanceToSquared(_camDesired) > 64)
+				{
+					_camDampedPos.copy(_camDesired);
+					this.hasDampedPos = true;
+				}
+				else
+				{
+					const springAlpha = 1 - Math.exp(-11.5 * dt);
+					_camDampedPos.lerp(_camDesired, springAlpha);
+				}
+				_camDesired.copy(_camDampedPos);
+			}
+			else
+			{
+				this.hasDampedPos = false;
+			}
+
 			this.resolveWallCollision(_camDesired);
 			this.clampAboveGround(_camDesired);
 
 			this.camera.position.copy(_camDesired);
 			this.camera.updateMatrix();
 			this.camera.lookAt(this.target);
+
+			if (Math.abs(this.currentRoll) > 0.0004)
+			{
+				this.camera.rotateZ(this.currentRoll);
+			}
 		}
 	}
 

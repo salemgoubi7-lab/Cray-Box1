@@ -10,6 +10,10 @@ import {
 	ElevatedRoadPolyline,
 	ROAD_ASPHALT_OFFSET,
 } from '../../../world/TerrainElevation';
+import {
+	getSharedAsphaltNormalMap,
+	getSharedAsphaltRoughnessMap,
+} from '../../materials/MaterialFactory';
 
 /** 3D trapezoidal embankment skirt plunging downward from road deck into terrain on slopes. */
 export const ROAD_SKIRT_DEPTH = 3.0;
@@ -851,18 +855,27 @@ export function buildSalafiaRoads(
 	for (const g of curbParts) g.dispose();
 
 	const asphaltTex = createWeatheredAsphaltAtlas();
+	const asphaltNormal = getSharedAsphaltNormalMap();
+	const asphaltRoughness = getSharedAsphaltRoughnessMap();
 	const curbTex = createCurbTexture();
-	const asphaltMat = new THREE.MeshLambertMaterial({
+	const asphaltMat = new THREE.MeshStandardMaterial({
 		name: 'SalafiaWeatheredAsphaltMat',
 		map: asphaltTex,
+		normalMap: asphaltNormal,
+		normalScale: new THREE.Vector2(0.58, 0.58),
+		roughnessMap: asphaltRoughness,
+		roughness: 0.86,
+		metalness: 0.06,
 		side: THREE.FrontSide,
 		polygonOffset: true,
 		polygonOffsetFactor: -1,
 		polygonOffsetUnits: -1,
 	});
-	const curbMat = new THREE.MeshLambertMaterial({
+	const curbMat = new THREE.MeshStandardMaterial({
 		name: 'SalafiaConcreteCurbMat',
 		map: curbTex,
+		roughness: 0.90,
+		metalness: 0.02,
 		side: THREE.FrontSide,
 		polygonOffset: true,
 		polygonOffsetFactor: -1,

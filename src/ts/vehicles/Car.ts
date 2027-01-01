@@ -8,6 +8,11 @@ import { World } from '../world/World';
 import { EntityType } from '../enums/EntityType';
 import { CollisionGroups } from '../enums/CollisionGroups';
 import { getSharedCannonMaterial } from '../physics/SharedPhysicsMaterials';
+import {
+	getGoldenHourEnvMap,
+	getSharedCarBodyNormalMap,
+	getSharedTireTreadNormalMap,
+} from '../materials/MaterialFactory';
 
 import {
 	GTA_HANDLING,
@@ -162,8 +167,10 @@ export function updateGTAVehiclePhysics(
 const MAX_SKIDS = 240;
 const SKID_HALF_WIDTH = 0.14;
 const SKID_Y_OFFSET = 0.045;
-const MAX_SMOKE = 48;
+const MAX_SMOKE = 56;
 const SMOKE_HIDDEN_Y = -9999;
+const MAX_FLAMES = 36;
+const FLAME_HIDDEN_Y = -9999;
 
 interface WheelSkidState {
 	valid: boolean;
@@ -205,10 +212,33 @@ function createSoftSmokeTexture(): THREE.CanvasTexture | null {
 	return tex;
 }
 
+function createFlameParticleTexture(): THREE.CanvasTexture | null {
+	if (typeof document === 'undefined') return null;
+	const size = 64;
+	const canvas = document.createElement('canvas');
+	canvas.width = size;
+	canvas.height = size;
+	const ctx = canvas.getContext('2d');
+	if (!ctx) return null;
+
+	const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+	grad.addColorStop(0.0, 'rgba(255, 255, 230, 1.0)');
+	grad.addColorStop(0.28, 'rgba(255, 190, 60, 0.95)');
+	grad.addColorStop(0.62, 'rgba(255, 92, 18, 0.55)');
+	grad.addColorStop(1.0, 'rgba(200, 32, 0, 0.0)');
+	ctx.fillStyle = grad;
+	ctx.fillRect(0, 0, size, size);
+
+	const tex = new THREE.CanvasTexture(canvas);
+	tex.needsUpdate = true;
+	return tex;
+}
+
 export class Car extends Vehicle implements IControllable
 {
 	public entityType: EntityType = EntityType.Car;
 	public drive: string = 'rwd';
+	public isTurboActive: boolean = false;
 	get speed(): number {
 		return this._speed;
 	}
@@ -218,7 +248,7 @@ export class Car extends Vehicle implements IControllable
 	private currentSteerAngle: number = 0;
 	private wheelIndices: GTAWheelIndices = { front: [], rear: [] };
 
-	// Controlled handbrake drift state & pooled tire VFX (2 draw calls total, zero per-frame allocations)
+	// Controlled handbrake drift state & pooled tire VFX (zero per-frame allocations)
 	private isBrakeDrifting: boolean = false;
 	private roadSupportBody: CANNON.Body | null = null;
 	private roadSupportActive: boolean = false;
@@ -237,6 +267,23 @@ export class Car extends Vehicle implements IControllable
 	private smokeStates: SmokeParticleState[] = [];
 	private smokeCursor: number = 0;
 	private smokeEmitAccum: number = 0;
+
+	private flamePoints: THREE.Points | null = null;
+	private flameGeom: THREE.BufferGeometry | null = null;
+	private flameMat: THREE.PointsMaterial | null = null;
+	private flameTex: THREE.CanvasTexture | null = null;
+	private flamePositions: Float32Array | null = null;
+	private flameStates: SmokeParticleState[] = [];
+	private flameCursor: number = 0;
+	private flameEmitAccum: number = 0;
+
+	private visualAddonsGroup: THREE.Group | null = null;
+	private taillightMat: THREE.MeshStandardMaterial | null = null;
+	private headlightMat: THREE.MeshStandardMaterial | null = null;
+	private exhaustLocalLeft: THREE.Vector3 = new THREE.Vector3(-0.26, -0.02, -1.24);
+	private exhaustLocalRight: THREE.Vector3 = new THREE.Vector3(0.26, -0.02, -1.24);
+	private flameEmitWorld: THREE.Vector3 = new THREE.Vector3();
+	private flameBackWorld: THREE.Vector3 = new THREE.Vector3();
 
 	constructor(gltf: any)
 	{
@@ -292,6 +339,7 @@ export class Car extends Vehicle implements IControllable
 		});
 
 		this.readCarData(gltf);
+		this.upgradeCarMaterialsAndLights(gltf.scene);
 
 		this.collision.preStep = (body: CANNON.Body) => { this.physicsPreStep(body); };
 
@@ -301,10 +349,137 @@ export class Car extends Vehicle implements IControllable
 			'brake': new KeyBinding('Space'),
 			'left': new KeyBinding('KeyA'),
 			'right': new KeyBinding('KeyD'),
+			'turbo': new KeyBinding('ShiftLeft', 'ShiftRight'),
 			'exitVehicle': new KeyBinding('KeyF'),
 			'seat_switch': new KeyBinding('KeyX'),
 			'view': new KeyBinding('KeyV'),
 		};
+	}
+
+	/**
+	 * Upgrade flat GLB vehicle materials to procedural PBR materials with Golden Hour
+	 * reflections, tread/clearcoat normal maps, and emissive headlights/taillights.
+	 */
+	private upgradeCarMaterialsAndLights(sceneRoot: THREE.Object3D): void
+	{
+		if (typeof document === 'undefined') return;
+		const envMap = getGoldenHourEnvMap();
+		const bodyNormal = getSharedCarBodyNormalMap();
+		const treadNormal = getSharedTireTreadNormalMap();
+		const upgradedMats = new Set<THREE.Material>();
+
+		sceneRoot.traverse((child: THREE.Object3D) => {
+			const mesh = child as THREE.Mesh;
+			if (!mesh.isMesh || !mesh.material) return;
+			const mat = mesh.material as THREE.MeshStandardMaterial;
+			if (upgradedMats.has(mat)) return;
+
+			if (mat.name === 'Car' || /body|car|paint/i.test(mat.name)) {
+				// Glossy metallic automotive paint preserving the UV atlas map
+				mat.metalness = 0.6;
+				mat.roughness = 0.25;
+				mat.normalMap = bodyNormal;
+				mat.normalScale = new THREE.Vector2(0.14, 0.14);
+				mat.envMap = envMap;
+				mat.envMapIntensity = 1.35;
+				mat.needsUpdate = true;
+				upgradedMats.add(mat);
+			} else if (mat.name === 'Wheel' || /wheel|tire|tyre/i.test(mat.name)) {
+				// Matte dark rubber with procedural tire tread normal details
+				mat.metalness = 0.05;
+				mat.roughness = 0.85;
+				mat.normalMap = treadNormal;
+				mat.normalScale = new THREE.Vector2(0.55, 0.55);
+				mat.envMap = envMap;
+				mat.envMapIntensity = 0.3;
+				mat.needsUpdate = true;
+				upgradedMats.add(mat);
+			} else if (/glass|window/i.test(mat.name)) {
+				mat.metalness = 0.9;
+				mat.roughness = 0.1;
+				mat.transparent = true;
+				mat.opacity = 0.75;
+				mat.envMap = envMap;
+				mat.envMapIntensity = 1.5;
+				mat.needsUpdate = true;
+				upgradedMats.add(mat);
+			}
+		});
+
+		// Lightweight emissive headlight lenses, brake/taillights, and dual exhaust tips
+		// aligned to car.glb body bounds (front +Z ≈ 1.29, rear -Z ≈ -1.21).
+		const group = new THREE.Group();
+		group.name = 'CarVisualAddons';
+
+		const headlightMat = new THREE.MeshStandardMaterial({
+			name: 'CarHeadlightEmissive',
+			color: 0xfff8e2,
+			emissive: 0xffe4a8,
+			emissiveIntensity: 2.35,
+			roughness: 0.12,
+			metalness: 0.2,
+		});
+		const taillightMat = new THREE.MeshStandardMaterial({
+			name: 'CarTaillightEmissive',
+			color: 0xff2b2b,
+			emissive: 0xff1e1e,
+			emissiveIntensity: 1.75,
+			roughness: 0.18,
+			metalness: 0.2,
+		});
+		const exhaustMat = new THREE.MeshStandardMaterial({
+			name: 'CarExhaustMetal',
+			color: 0x3b3f47,
+			roughness: 0.35,
+			metalness: 0.88,
+			envMap,
+			envMapIntensity: 1.1,
+		});
+		const glassAccentMat = new THREE.MeshStandardMaterial({
+			name: 'CarTintedGlassAccent',
+			color: 0x101824,
+			metalness: 0.9,
+			roughness: 0.1,
+			transparent: true,
+			opacity: 0.75,
+			envMap,
+			envMapIntensity: 1.55,
+		});
+
+		const hlGeo = new THREE.BoxBufferGeometry(0.22, 0.085, 0.045);
+		const hlL = new THREE.Mesh(hlGeo, headlightMat);
+		hlL.position.set(-0.41, 0.26, 1.285);
+		const hlR = new THREE.Mesh(hlGeo, headlightMat);
+		hlR.position.set(0.41, 0.26, 1.285);
+		group.add(hlL, hlR);
+
+		const tlGeo = new THREE.BoxBufferGeometry(0.24, 0.075, 0.04);
+		const tlL = new THREE.Mesh(tlGeo, taillightMat);
+		tlL.position.set(-0.40, 0.29, -1.215);
+		const tlR = new THREE.Mesh(tlGeo, taillightMat);
+		tlR.position.set(0.40, 0.29, -1.215);
+		group.add(tlL, tlR);
+
+		const exGeo = new THREE.CylinderBufferGeometry(0.042, 0.048, 0.12, 8);
+		exGeo.rotateX(Math.PI / 2);
+		const exL = new THREE.Mesh(exGeo, exhaustMat);
+		exL.position.copy(this.exhaustLocalLeft);
+		const exR = new THREE.Mesh(exGeo, exhaustMat);
+		exR.position.copy(this.exhaustLocalRight);
+		group.add(exL, exR);
+
+		// Subtle dark reflective glass visor strip on the front windshield header
+		const visorGeo = new THREE.BoxBufferGeometry(0.94, 0.055, 0.02);
+		const visor = new THREE.Mesh(visorGeo, glassAccentMat);
+		visor.position.set(0, 0.80, 0.37);
+		visor.rotation.x = -0.58;
+		group.add(visor);
+
+		this.add(group);
+		this.visualAddonsGroup = group;
+		this.headlightMat = headlightMat;
+		this.taillightMat = taillightMat;
+		this.materials.push(headlightMat, taillightMat, exhaustMat, glassAccentMat);
 	}
 
 	private initTireVfx(world: World): void
@@ -385,6 +560,44 @@ export class Car extends Vehicle implements IControllable
 		this.smokeStates = states;
 		this.smokeCursor = 0;
 		this.smokeEmitAccum = 0;
+
+		const flameArr = new Float32Array(MAX_FLAMES * 3);
+		const flameStates: SmokeParticleState[] = [];
+		for (let i = 0; i < MAX_FLAMES; i += 1) {
+			flameArr[i * 3 + 1] = FLAME_HIDDEN_Y;
+			flameStates.push({
+				active: false,
+				x: 0, y: FLAME_HIDDEN_Y, z: 0,
+				vx: 0, vy: 0, vz: 0,
+				age: 0, life: 0.22,
+			});
+		}
+		const flameGeom = new THREE.BufferGeometry();
+		flameGeom.setAttribute('position', new THREE.BufferAttribute(flameArr, 3));
+		const flameTex = createFlameParticleTexture();
+		const flameMat = new THREE.PointsMaterial({
+			map: flameTex || undefined,
+			color: 0xffc85a,
+			size: 0.95,
+			sizeAttenuation: true,
+			transparent: true,
+			opacity: 0.92,
+			depthWrite: false,
+			blending: THREE.AdditiveBlending,
+		});
+		const flamePoints = new THREE.Points(flameGeom, flameMat);
+		flamePoints.name = 'CarTurboFlames';
+		flamePoints.frustumCulled = false;
+		world.graphicsWorld.add(flamePoints);
+
+		this.flameGeom = flameGeom;
+		this.flameMat = flameMat;
+		this.flameTex = flameTex;
+		this.flamePoints = flamePoints;
+		this.flamePositions = flameArr;
+		this.flameStates = flameStates;
+		this.flameCursor = 0;
+		this.flameEmitAccum = 0;
 	}
 
 	private disposeTireVfx(world?: World): void
@@ -413,6 +626,20 @@ export class Car extends Vehicle implements IControllable
 		this.smokeTex = null;
 		this.smokePositions = null;
 		this.smokeStates = [];
+
+		if (this.flamePoints) {
+			if (world?.graphicsWorld) world.graphicsWorld.remove(this.flamePoints);
+			else this.flamePoints.parent?.remove(this.flamePoints);
+			this.flamePoints = null;
+		}
+		this.flameGeom?.dispose();
+		this.flameGeom = null;
+		this.flameMat?.dispose();
+		this.flameMat = null;
+		this.flameTex?.dispose();
+		this.flameTex = null;
+		this.flamePositions = null;
+		this.flameStates = [];
 	}
 
 	private initRoadSupportPatch(world: World): void
@@ -612,16 +839,49 @@ export class Car extends Vehicle implements IControllable
 		this.smokeCursor = (this.smokeCursor + 1) % MAX_SMOKE;
 	}
 
+	private emitFlamePuff(localPos: THREE.Vector3): void
+	{
+		if (!this.flamePositions || !this.flameGeom || this.flameStates.length === 0) return;
+		this.flameEmitWorld.copy(localPos).applyQuaternion(this.quaternion).add(this.position);
+		this.flameBackWorld.set(0, 0, -1).applyQuaternion(this.quaternion);
+
+		const s = this.flameStates[this.flameCursor];
+		s.active = true;
+		s.x = this.flameEmitWorld.x + (Math.random() - 0.5) * 0.06;
+		s.y = this.flameEmitWorld.y + (Math.random() - 0.5) * 0.06;
+		s.z = this.flameEmitWorld.z + (Math.random() - 0.5) * 0.06;
+		const jetSpeed = 6.5 + Math.random() * 4.5;
+		s.vx = this.flameBackWorld.x * jetSpeed + this.collision.velocity.x * 0.4 + (Math.random() - 0.5) * 0.6;
+		s.vy = this.flameBackWorld.y * jetSpeed + this.collision.velocity.y * 0.2 + (Math.random() - 0.5) * 0.5;
+		s.vz = this.flameBackWorld.z * jetSpeed + this.collision.velocity.z * 0.4 + (Math.random() - 0.5) * 0.6;
+		s.age = 0;
+		s.life = 0.14 + Math.random() * 0.10;
+
+		this.flameCursor = (this.flameCursor + 1) % MAX_FLAMES;
+	}
+
 	private updateTireVfx(timeStep: number): void
 	{
-		if (!this.skidGeom && !this.smokeGeom) return;
+		if (!this.skidGeom && !this.smokeGeom && !this.flameGeom) return;
 
-		const shouldEmit =
-			this.isBrakeDrifting &&
-			this.rayCastVehicle.numWheelsOnGround >= 2;
+		const wheelsOnGround = this.rayCastVehicle.numWheelsOnGround;
+		const onRoad = this.world && typeof this.world.getRoadSurfaceHeightAt === 'function'
+			? this.world.getRoadSurfaceHeightAt(this.position.x, this.position.z) > -Infinity
+			: true;
+		const offRoadDust = !onRoad && Math.abs(this._speed) > 5.0 && wheelsOnGround >= 2;
+		const shouldSkid = this.isBrakeDrifting && wheelsOnGround >= 2;
+		const shouldEmitSmoke = shouldSkid || offRoadDust;
+
 		this.smokeEmitAccum += timeStep;
-		const emitSmokeNow = shouldEmit && this.smokeEmitAccum >= 0.04;
+		const emitInterval = shouldSkid ? 0.04 : 0.065;
+		const emitSmokeNow = shouldEmitSmoke && this.smokeEmitAccum >= emitInterval;
 		if (emitSmokeNow) this.smokeEmitAccum = 0;
+
+		// Subtle warm tint for off-road dust vs pale white-gray for tire drift smoke
+		if (this.smokeMat) {
+			this.smokeMat.color.setHex(shouldSkid ? 0xf2f4f7 : 0xd9bfa0);
+			this.smokeMat.opacity = shouldSkid ? 0.38 : 0.28;
+		}
 
 		let rearIdx = 0;
 		for (let i = 0; i < this.wheels.length; i += 1) {
@@ -632,7 +892,7 @@ export class Car extends Vehicle implements IControllable
 
 			const info = this.rayCastVehicle.wheelInfos[wheel.rayCastWheelInfoIndex];
 			const contact = info && info.isInContact && info.raycastResult && info.raycastResult.hitPointWorld;
-			if (shouldEmit && contact) {
+			if (shouldSkid && contact) {
 				const cx = contact.x;
 				const cy = contact.y + SKID_Y_OFFSET;
 				const cz = contact.z;
@@ -643,12 +903,12 @@ export class Car extends Vehicle implements IControllable
 				prev.x = cx;
 				prev.y = cy;
 				prev.z = cz;
-
-				if (emitSmokeNow) {
-					this.emitSmokePuff(cx, contact.y, cz);
-				}
 			} else {
 				prev.valid = false;
+			}
+
+			if (emitSmokeNow && contact) {
+				this.emitSmokePuff(contact.x, contact.y, contact.z);
 			}
 		}
 
@@ -677,6 +937,39 @@ export class Car extends Vehicle implements IControllable
 			}
 			if (dirty) {
 				(this.smokeGeom.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+			}
+		}
+
+		// Turbo exhaust flames (purely visual, driven by ShiftLeft / mobile Turbo button)
+		if (this.flamePositions && this.flameGeom) {
+			this.flameEmitAccum += timeStep;
+			if (this.isTurboActive && this.flameEmitAccum >= 0.018) {
+				this.flameEmitAccum = 0;
+				this.emitFlamePuff(this.exhaustLocalLeft);
+				this.emitFlamePuff(this.exhaustLocalRight);
+			}
+
+			let flameDirty = false;
+			const farr = this.flamePositions;
+			for (let i = 0; i < this.flameStates.length; i += 1) {
+				const s = this.flameStates[i];
+				if (!s.active) continue;
+				s.age += timeStep;
+				flameDirty = true;
+				if (s.age >= s.life) {
+					s.active = false;
+					farr[i * 3 + 1] = FLAME_HIDDEN_Y;
+					continue;
+				}
+				s.x += s.vx * timeStep;
+				s.y += s.vy * timeStep;
+				s.z += s.vz * timeStep;
+				farr[i * 3] = s.x;
+				farr[i * 3 + 1] = s.y;
+				farr[i * 3 + 2] = s.z;
+			}
+			if (flameDirty) {
+				(this.flameGeom.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
 			}
 		}
 	}
@@ -721,6 +1014,15 @@ export class Car extends Vehicle implements IControllable
 			this.collision.angularVelocity.z *= angularDrag;
 		}
 
+		// Track Turbo button visual state (ShiftLeft / mobile 'تيربو' button) without altering physics
+		this.isTurboActive = Boolean(this.controllingCharacter && this.actions.turbo?.isPressed);
+
+		// Dynamic brake / reverse taillight emissive glow for selective Bloom
+		if (this.taillightMat) {
+			const braking = this.actions.brake.isPressed || this.actions.reverse.isPressed;
+			this.taillightMat.emissiveIntensity = braking ? 3.4 : 1.75;
+		}
+
 		// Mirror current wheel steering angle onto the interior steering wheel mesh
 		const firstFrontIdx = this.wheelIndices.front[0];
 		if (firstFrontIdx !== undefined && this.rayCastVehicle.wheelInfos[firstFrontIdx]) {
@@ -730,7 +1032,7 @@ export class Car extends Vehicle implements IControllable
 			this.steeringWheel.rotation.z = -this.currentSteerAngle * 2;
 		}
 
-		// Update pooled skid marks & tire smoke
+		// Update pooled skid marks, tire dust/smoke & turbo exhaust flames
 		this.updateTireVfx(timeStep);
 	}
 

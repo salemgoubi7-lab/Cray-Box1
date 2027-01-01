@@ -59,6 +59,10 @@ import {
 	loadSalafiaHeightmap,
 } from '../../../world/TerrainElevation';
 import { BuiltCraywoodSign, buildCraywoodSign } from '../../../world/CraywoodSign';
+import {
+	getSharedTerrainNormalMap,
+	getSharedTerrainRoughnessMap,
+} from '../../materials/MaterialFactory';
 
 export const SOUTHEAST_BOX_SIZE = WorldConfig.WORLD_SIZE;
 export const SOUTHEAST_BOX_HALF = WorldConfig.WORLD_HALF;
@@ -110,12 +114,12 @@ export class SoutheastBoxMap {
 		this.world.graphicsWorld.background = new THREE.Color(WorldConfig.FOG_COLOR);
 		this.world.graphicsWorld.fog = new THREE.FogExp2(
 			WorldConfig.FOG_COLOR,
-			0.00014
+			WorldConfig.FOG_DENSITY
 		);
 
 		if (this.world.sky) {
-			this.world.sky.phi = 38;
-			this.world.sky.theta = 132;
+			this.world.sky.phi = 14;
+			this.world.sky.theta = 142;
 		}
 
 		this.world.graphicsWorld.add(this.rootGroup);
@@ -215,9 +219,12 @@ export class SoutheastBoxMap {
 		const mat = new THREE.MeshStandardMaterial({
 			name: 'SalafiaSculptedTerrainMat',
 			vertexColors: true,
-			flatShading: true,
-			roughness: 0.96,
-			metalness: 0.0,
+			flatShading: false,
+			normalMap: getSharedTerrainNormalMap(),
+			normalScale: new THREE.Vector2(1.15, 1.15),
+			roughnessMap: getSharedTerrainRoughnessMap(),
+			roughness: 0.94,
+			metalness: 0.02,
 			side: THREE.FrontSide,
 		});
 		if (this.world.sky?.csm) {
@@ -370,7 +377,7 @@ export class SoutheastBoxMap {
 				uSkyHorizonColor: { value: toLinear(WorldConfig.SKY_HORIZON_COLOR) },
 				uSkyZenithColor: { value: toLinear(WorldConfig.SKY_TOP_COLOR) },
 				uFogColor: { value: toLinear(WorldConfig.FOG_COLOR) },
-				uFogDensity: { value: 0.00014 },
+				uFogDensity: { value: WorldConfig.FOG_DENSITY },
 				uWorldSize: { value: OCEAN_DEPTH_SPAN },
 				uWorldHalf: { value: OCEAN_DEPTH_HALF },
 				uDepthMap: { value: depthTex },
