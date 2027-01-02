@@ -80,24 +80,33 @@ export class OpenVehicleDoor extends CharacterStateBase
 	{
 		super.update(timeStep);
 
-		if (this.timer > 0.3 && !this.hasOpenedDoor)
+		if (this.timer > 0.18 && !this.hasOpenedDoor)
 		{
 			this.hasOpenedDoor = true;
-			this.seat.door?.open();   
+			this.seat.door?.open();
 		}
 
 		if (this.animationEnded(timeStep))
 		{
+			this.character.setPosition(this.endPosition.x, this.endPosition.y, this.endPosition.z);
+			this.character.quaternion.copy(this.endRotation);
+			if (!this.hasOpenedDoor)
+			{
+				this.hasOpenedDoor = true;
+				this.seat.door?.open();
+			}
 			this.character.setState(new EnteringVehicle(this.character, this.seat, this.entryPoint));
 		}
 		else
 		{
-			this.factorSimluator.simulate(timeStep);
+			const duration = Math.max(0.05, this.animationLength);
+			const factor = THREE.MathUtils.clamp(this.timer / duration, 0, 1);
+			const smoothFactor = Utils.easeInOutSine(factor);
 
-			_ovdLerpPos.lerpVectors(this.startPosition, this.endPosition, this.factorSimluator.position);
+			_ovdLerpPos.lerpVectors(this.startPosition, this.endPosition, smoothFactor);
 			this.character.setPosition(_ovdLerpPos.x, _ovdLerpPos.y, _ovdLerpPos.z);
-	
-			THREE.Quaternion.slerp(this.startRotation, this.endRotation, this.character.quaternion, this.factorSimluator.position);
+
+			THREE.Quaternion.slerp(this.startRotation, this.endRotation, this.character.quaternion, smoothFactor);
 		}
 	}
 }

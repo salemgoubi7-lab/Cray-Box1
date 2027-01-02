@@ -110,9 +110,13 @@ export function applyGaussian3x3(
 	return dst;
 }
 
+/** Constant flat elevation for all dry land (above sea level 0.0, flush with Southern Harbor piers 0.35 & seawall 0.45). */
+export const TERRAIN_FLAT_ELEVATION = 0.4;
+
 /**
- * Construct a fast bilinear heightmap sampler from normalized grayscale luminance (0..1)
- * mapped across [-1800, +1800] on X and Z with coastline & harbor perimeter locking at Y = 0.0.
+ * Construct a fast bilinear heightmap sampler mapped across [-1800, +1800] on X and Z.
+ * All dry-land coordinates return a completely flat constant elevation (TERRAIN_FLAT_ELEVATION),
+ * removing all mountains and hills while preserving the exact island coastline and Southern Harbor basin.
  */
 export function createHeightmapSamplerFromLuminance(
 	rawLuminance: Float32Array,
@@ -163,42 +167,8 @@ export function createHeightmapSamplerFromLuminance(
 			return lerp(-6.0, WorldConfig.SEABED_DEPTH, smoothstep(120.0, 620.0, d));
 		}
 
-		// Dry land: map luminance 0..1 -> 0..45.0 driveable city scale
-		const lum = sampleLuminance(worldX, worldZ);
-		let rawY = lum * TERRAIN_BASE_HEIGHTMAP_MAX;
-
-		// Enlarged northern CRAYWOOD mountain rising cleanly to Y = 85.0 overlooking Southeast BOX
-		const mx = worldX - CRAYWOOD_MOUNTAIN_CENTER.x;
-		const mz = worldZ - CRAYWOOD_MOUNTAIN_CENTER.z;
-		const rz = mz >= 0 ? CRAYWOOD_MOUNTAIN_RZ_SOUTH : CRAYWOOD_MOUNTAIN_RZ_NORTH;
-		const effX = Math.max(0, Math.abs(mx) - 48) / (CRAYWOOD_MOUNTAIN_RX - 48);
-		const effZ = mz / rz;
-		const r2 = effX * effX + effZ * effZ;
-		if (r2 < 1.0) {
-			const r = Math.sqrt(r2);
-			const profile = Math.pow(1.0 - smoothstep(0.0, 1.0, r), 0.72);
-			const ridgeTarget = lerp(rawY, TERRAIN_MAX_ELEVATION, profile);
-			// Subtle organic ridge crags so flatShading creates sharp Low-Poly facets
-			const crag = (noise2(worldX * 0.018, worldZ * 0.018) - 0.5) * 4.5 * (1.0 - r);
-			if (ridgeTarget + crag > rawY) {
-				rawY = ridgeTarget + crag;
-			}
-		}
-
-		// Smoothly lock outer coastline perimeter & Southern Harbor seawall right to sea level (Y = 0.0)
-		if (harbor) {
-			const harborLock = smoothstep(-58.0, 0.0, d);
-			rawY = lerp(rawY, TERRAIN_SEA_LEVEL, harborLock);
-		} else {
-			const coastLock = smoothstep(-85.0, 0.0, d);
-			rawY = lerp(rawY, TERRAIN_SEA_LEVEL, coastLock);
-		}
-
-		// Keep inland dry ground from dipping unintentionally under the ocean plane
-		if (d < -65.0 && rawY < 0.85) {
-			rawY = 0.85;
-		}
-		return rawY;
+		// Completely flat island surface across all dry land (no mountains or hills)
+		return TERRAIN_FLAT_ELEVATION;
 	};
 
 	return {

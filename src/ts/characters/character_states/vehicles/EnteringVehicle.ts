@@ -63,16 +63,14 @@ export class EnteringVehicle extends CharacterStateBase
 		this.character.updateMatrixWorld(true);
 		vehicleObj.attach(this.character);
 
-		entryPoint.getWorldPosition(_evWorldPos);
-		vehicleObj.worldToLocal(_evWorldPos);
-		this.startPosition.copy(_evWorldPos);
-		this.startPosition.y += 0.53;
+		// Start directly from current attached pose beside the door to prevent snapping
+		this.startPosition.copy(this.character.position);
+		this.initialPositionOffset.set(0, 0, 0);
 
 		seat.seatPointObject.getWorldPosition(_evWorldPos);
 		vehicleObj.worldToLocal(_evWorldPos);
 		this.endPosition.copy(_evWorldPos);
-		this.endPosition.y += 0.6;
-		this.initialPositionOffset.copy(this.startPosition).sub(this.character.position);
+		this.endPosition.y += 0.56;
 
 		this.startRotation.copy(this.character.quaternion);
 		vehicleObj.getWorldQuaternion(_evVehicleQuatInv).inverse();
@@ -93,9 +91,14 @@ export class EnteringVehicle extends CharacterStateBase
 			this.character.setPosition(this.endPosition.x, this.endPosition.y, this.endPosition.z);
 			this.character.quaternion.copy(this.endRotation);
 
+			if (this.seat.door)
+			{
+				this.seat.door.physicsEnabled = true;
+				this.seat.door.close();
+			}
+
 			if (this.seat.type === SeatType.Driver)
 			{
-				if (this.seat.door) this.seat.door.physicsEnabled = true;
 				this.character.setState(new Driving(this.character, this.seat));
 			}
 			else if (this.seat.type === SeatType.Passenger)
@@ -108,20 +111,17 @@ export class EnteringVehicle extends CharacterStateBase
 			if (this.seat.door)
 			{
 				this.seat.door.physicsEnabled = false;
-				this.seat.door.rotation = 1;
+				this.seat.door.open();
 			}
 
 			const duration = Math.max(0.05, this.animationLength - (this.animData.end_early ?? 0));
-			let factor = THREE.MathUtils.clamp(this.timer / duration, 0, 1);
-			let sineFactor = Utils.easeInOutSine(factor);
-			this.factorSimulator.simulate(timeStep);
-			
-			_evOffset.lerpVectors(this.initialPositionOffset, _evZero, this.factorSimulator.position);
-			_evStartAdj.copy(this.startPosition).sub(_evOffset);
-			_evLerpPos.lerpVectors(_evStartAdj, this.endPosition, sineFactor);
+			const factor = THREE.MathUtils.clamp(this.timer / duration, 0, 1);
+			const smoothFactor = Utils.easeInOutSine(factor);
+
+			_evLerpPos.lerpVectors(this.startPosition, this.endPosition, smoothFactor);
 			this.character.setPosition(_evLerpPos.x, _evLerpPos.y, _evLerpPos.z);
 
-			THREE.Quaternion.slerp(this.startRotation, this.endRotation, this.character.quaternion, this.factorSimulator.position);
+			THREE.Quaternion.slerp(this.startRotation, this.endRotation, this.character.quaternion, smoothFactor);
 		}
 	}
 

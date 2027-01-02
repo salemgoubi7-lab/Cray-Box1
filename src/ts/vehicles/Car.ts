@@ -274,7 +274,10 @@ export class Car extends Vehicle implements IControllable
 			)
 		);
 		chassisShape.collisionFilterMask = ~CollisionGroups.TrimeshColliders;
-		chassisBody.addShape(chassisShape, new CANNON.Vec3(0, GTA_HANDLING.chassisOffsetY, 0));
+		chassisBody.addShape(
+			chassisShape,
+			new CANNON.Vec3(0, GTA_HANDLING.chassisOffsetY, GTA_HANDLING.chassisOffsetZ)
+		);
 		chassisBody.mass = GTA_HANDLING.chassisMass;
 		chassisBody.angularDamping = GTA_HANDLING.angularDamping;
 		chassisBody.linearDamping = GTA_HANDLING.linearDamping;

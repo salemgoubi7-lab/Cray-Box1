@@ -3,9 +3,10 @@
  * and pure physics update helpers (zero heavy dependencies).
  */
 export const GTA_HANDLING = {
-	// 1. Lower center of mass & heavy chassis
-	chassisHalfExtents: { x: 1.05, y: 0.45, z: 2.35 },
-	chassisOffsetY: 0.45,
+	// 1. Exact car.glb body hitbox (width 1.22, height 1.06, length 2.50) & low center of mass
+	chassisHalfExtents: { x: 0.61, y: 0.53, z: 1.25 },
+	chassisOffsetY: 0.37,
+	chassisOffsetZ: 0.04,
 	chassisMass: 1550,
 	angularDamping: 0.65,
 	linearDamping: 0.05,

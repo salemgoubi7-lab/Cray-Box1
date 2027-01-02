@@ -50,6 +50,9 @@ export class ExitingVehicle extends ExitingStateBase
 
 		if (this.animationEnded(timeStep))
 		{
+			this.character.setPosition(this.endPosition.x, this.endPosition.y, this.endPosition.z);
+			this.updateEndRotation();
+			this.character.quaternion.copy(this.endRotation);
 			this.detachCharacterFromVehicle();
 
 			if (this.seat.door)
@@ -80,10 +83,11 @@ export class ExitingVehicle extends ExitingStateBase
 		}
 		else
 		{
-			// Door
+			// Keep door smoothly open while stepping out
 			if (this.seat.door)
 			{
 				this.seat.door.physicsEnabled = false;
+				this.seat.door.open();
 			}
 
 			// Position

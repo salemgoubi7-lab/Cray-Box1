@@ -134,12 +134,12 @@ export class SoutheastBoxMap {
 
 		const tracker = loadingManager.addLoadingEntry('southeast-box:clean-island');
 		const hmTracker = loadingManager.addLoadingEntry('southeast-box:heightmap');
-		const scaledRoads = scaleSalafiaRoads(SALAFIA_ROADS_RAW);
+		const scaledRoads: ScaledSalafiaRoad[] = [];
 		this.currentRoads = scaledRoads;
 
-		// 1. Mount ocean, radar overlay, blueprint export, and live road reload API immediately
+		// 1. Mount ocean, empty radar overlay (no roads), blueprint export, and road reload API immediately
 		this.buildOcean();
-		const mapOverlay = buildRadarOverlayFromSalafiaRoads(scaledRoads);
+		const mapOverlay = buildRadarOverlayFromSalafiaRoads([]);
 		if (!this.radarMap) {
 			this.radarMap = new RadarMapUI(this.world, mapOverlay);
 		}
